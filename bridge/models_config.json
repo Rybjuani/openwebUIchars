@@ -1,0 +1,82 @@
+{
+  "_comment": "Per-model optional overrides for ArliAI SD.Next (/sdapi/v1/img2img & /sdapi/v1/txt2img). Any field set to null or omitted is NOT sent to ArliAI so the model's native server-side defaults apply cleanly.",
+  "models": {
+    "Qwen-Image-Edit-2511": {
+      "engine": "sdnext",
+      "supports_img2img": true,
+      "steps": null,
+      "cfg_scale": null,
+      "sampler_name": null,
+      "denoising_strength": null,
+      "negative_prompt": null,
+      "size": null,
+      "notes": "Recommended anchor-edit model. Leave params null so ArliAI uses native edit defaults instead of over-constraining/tracing the source avatar."
+    },
+    "Qwen-Image-2512": {
+      "engine": "sdnext",
+      "supports_img2img": true,
+      "steps": null,
+      "cfg_scale": null,
+      "sampler_name": null,
+      "denoising_strength": null,
+      "negative_prompt": null,
+      "size": null,
+      "notes": "Qwen Image 2512 model using native ArliAI defaults unless overridden."
+    },
+    "Qwen-Image": {
+      "engine": "sdnext",
+      "supports_img2img": true,
+      "steps": null,
+      "cfg_scale": null,
+      "sampler_name": null,
+      "denoising_strength": null,
+      "negative_prompt": null,
+      "size": null,
+      "notes": "Base Qwen-Image model using native ArliAI defaults unless overridden."
+    },
+    "FLUX.2-klein-4B": {
+      "engine": "sdnext",
+      "supports_img2img": true,
+      "steps": null,
+      "cfg_scale": null,
+      "sampler_name": null,
+      "denoising_strength": null,
+      "negative_prompt": null,
+      "size": null,
+      "notes": "Fast distilled FLUX.2 model (ArliAI catalog typically defaults to 4 steps / CFG 1 / Euler a)."
+    },
+    "FLUX.2-klein-base-4B": {
+      "engine": "sdnext",
+      "supports_img2img": true,
+      "steps": null,
+      "cfg_scale": null,
+      "sampler_name": null,
+      "denoising_strength": null,
+      "negative_prompt": null,
+      "size": null,
+      "notes": "Base FLUX.2 klein model using native ArliAI defaults unless overridden."
+    },
+    "Z-Image-Turbo": {
+      "engine": "sdnext",
+      "supports_img2img": true,
+      "steps": null,
+      "cfg_scale": null,
+      "sampler_name": null,
+      "denoising_strength": null,
+      "negative_prompt": null,
+      "size": null,
+      "notes": "Fast Z-Image-Turbo model using native ArliAI defaults unless overridden."
+    },
+    "Z-Image": {
+      "engine": "sdnext",
+      "supports_img2img": true,
+      "steps": null,
+      "cfg_scale": null,
+      "sampler_name": null,
+      "denoising_strength": null,
+      "negative_prompt": null,
+      "size": null,
+      "notes": "Standard Z-Image model using native ArliAI defaults unless overridden."
+    }
+  }
+}
