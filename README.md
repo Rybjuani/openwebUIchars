@@ -232,23 +232,11 @@ Consultado directamente contra `GET https://api.arliai.com/v1/img-models`:
 
 ## 5. Importar Personajes (`.card.png`) y Activar Selfies
 
-### Importar tarjeta PNG (avatar al bridge + preset en Open WebUI)
-```powershell
-# Solo extraer y registrar avatar ancla en bridge\data\avatars\
-C:\openwebUIchars\bridge\.venv\Scripts\python.exe C:\openwebUIchars\scripts\import_png_card.py `
-  "C:\Users\nosom\AppData\Local\Programs\open-webui\Bella _ One More Summer.card.png" `
-  --bridge-data-dir "C:\openwebUIchars\bridge\data" `
-  --print-summary
-
-# Registrar también como preset dentro de Open WebUI (vía SQLite local)
-C:\openwebUIchars\bridge\.venv\Scripts\python.exe C:\openwebUIchars\scripts\import_png_card.py `
-  "ruta\a\personaje.card.png" `
-  --bridge-data-dir "C:\openwebUIchars\bridge\data" `
-  --openwebui-db "$env:APPDATA\open-webui\data\webui.db" `
-  --base-model DeepSeek-V4.1-Flash-1214-WARMIND `
-  --tool-id arli_selfie_tool
-```
-
+### Importar tarjetas PNG y cambiar el modelo de texto
+1. Abre `http://127.0.0.1:8787/cards` en el navegador.
+2. Arrastra uno o varios archivos `.card.png` a la página, o selecciónalos con **Choose cards**. El bridge extrae el avatar, lo guarda en `bridge/data/avatars/` y crea o actualiza el preset de Open WebUI con `arli_selfie_tool` adjunto.
+3. Usa el selector de modelos y **Switch Active Text Model for All Characters** para cambiar en un clic el modelo de texto de todos los personajes importados. No hace falta volver a importar ninguna tarjeta.
+4. Como alternativa, copia archivos `.card.png` a `C:\openwebUIchars\cards_inbox\`. El bridge los importa automáticamente y mueve los procesados a `cards_inbox/imported/`.
 ### Instalar Tool `generate_selfie` y Botón Action en Open WebUI
 1. **Workspace → Tools → + Create Tool**: pega `openwebui_tools/arli_selfie_tool.py`, guarda con ID `arli_selfie_tool`.
 2. Abre **Valves** (icono de engranaje) y configura:

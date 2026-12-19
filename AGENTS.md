@@ -62,6 +62,9 @@ All `/v1/*` endpoints require `Authorization: Bearer <BRIDGE_API_KEY>`. `/health
 | `POST /v1/roleplay/selfie` | Full Kindroid-style selfie orchestration. |
 | `GET /outputs/{filename}` | Serves generated selfie image from `data/outputs/` (path-traversal protected). |
 | `GET /avatars/{filename}` | Serves anchor avatar from `data/avatars/` (path-traversal protected). |
+| `GET /cards` | Local dark-mode drag-and-drop character card importer. |
+| `POST /api/cards/import` | Imports one or more `.card.png` files, stores avatars and upserts Open WebUI character presets. |
+| `POST /api/cards/switch-text-model` | Changes the base text model for every imported character. |
 
 ### `POST /v1/roleplay/selfie` Schema
 Request JSON:
@@ -135,9 +138,15 @@ Response JSON (200):
 
 ---
 
-## 5. Character Card Importer Nuance
+## 5. Character Card Importer & Web Workflow
 
-Pillow's `Image.info` returns `{}` for `Bella _ One More Summer.card.png` even though the file contains a valid 44.5 KB `tEXt` chunk (`chara`). Therefore `scripts/import_png_card.py` **must** parse raw PNG binary chunks (`tEXt`, `zTXt`, `iTXt`) directly using `struct`. It prefers `ccv3` (V3) over `chara` (V1/V2).
+Pillow's `Image.info` returns `{}` for `Bella _ One More Summer.card.png` even though the file contains a valid 44.5 KB `tEXt` chunk (`chara`). Therefore `scripts/import_png_card.py` parses raw PNG binary chunks (`tEXt`, `zTXt`, `iTXt`) directly using `struct`. It prefers `ccv3` (V3) over `chara` (V1/V2).
+
+Import cards at `http://127.0.0.1:8787/cards` by dragging one or more `.card.png` files into the page. The bridge stores each clean anchor avatar under `bridge/data/avatars/` and upserts the Open WebUI SQLite character preset with `arli_selfie_tool` attached. Use **Switch Active Text Model for All Characters** to update every imported character's base text model without re-importing cards.
+
+For automatic import, put `.card.png` files in `C:\openwebUIchars\cards_inbox\`; the bridge imports them in the background and moves successfully processed files to `cards_inbox/imported/`.
+
+
 
 ---
 

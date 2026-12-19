@@ -9,6 +9,9 @@ import logging
 import math
 import os
 import re
+import shutil
+import sqlite3
+import sys
 import time
 import uuid
 from collections import deque
@@ -21,7 +24,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from PIL import Image, UnidentifiedImageError
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -96,6 +99,14 @@ DATA_DIR = (
 AVATARS_DIR = DATA_DIR / "avatars"
 IDENTITIES_DIR = DATA_DIR / "identities"
 OUTPUTS_DIR = DATA_DIR / "outputs"
+CARDS_INBOX_DIR = BASE_DIR.parent / "cards_inbox"
+OPENWEBUI_DB_PATH = Path(
+    os.getenv(
+        "OPENWEBUI_DB_PATH",
+        str(Path(os.getenv("APPDATA", str(Path.home() / "AppData" / "Roaming"))) / "open-webui" / "data" / "webui.db"),
+    )
+)
+CARD_TOOL_IDS = ["arli_selfie_tool"]
 
 MAX_IMAGE_PIXELS = int(os.getenv("MAX_IMAGE_PIXELS", "3000000"))
 MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
@@ -211,8 +222,50 @@ _TOOL_ERR_RE = re.compile(
 
 
 def _ensure_dirs() -> None:
-    for d in (AVATARS_DIR, IDENTITIES_DIR, OUTPUTS_DIR):
+    for d in (AVATARS_DIR, IDENTITIES_DIR, OUTPUTS_DIR, CARDS_INBOX_DIR, CARDS_INBOX_DIR / "imported"):
         d.mkdir(parents=True, exist_ok=True)
+
+
+def _card_parser():
+    scripts_dir = BASE_DIR.parent / "scripts"
+    if str(scripts_dir) not in sys.path:
+        sys.path.insert(0, str(scripts_dir))
+    import import_png_card
+
+    return import_png_card
+
+
+def _import_card_file(path: Path) -> dict[str, Any]:
+    parser = _card_parser()
+    card, avatar_bytes = parser.parse_png_card(path)
+    avatar_path = parser.register_avatar_in_bridge_dir(card, avatar_bytes, DATA_DIR)
+    text_models = _live_catalog_cache.get("text_models") or STATIC_TEXT_MODELS
+    base_model_id = DEFAULT_TEXT_MODEL or (text_models[0] if text_models else "")
+    result = parser.register_model_in_openwebui_db(
+        card,
+        avatar_bytes,
+        db_path=OPENWEBUI_DB_PATH,
+        base_model_id=base_model_id,
+        tool_ids=CARD_TOOL_IDS,
+    )
+    return {**result, "avatar_path": str(avatar_path), "source": path.name}
+
+
+async def _import_inbox_loop() -> None:
+    while True:
+        for card_path in CARDS_INBOX_DIR.glob("*"):
+            if not card_path.is_file() or not card_path.name.lower().endswith(".card.png"):
+                continue
+            try:
+                result = await asyncio.to_thread(_import_card_file, card_path)
+                dest = CARDS_INBOX_DIR / "imported" / card_path.name
+                if dest.exists():
+                    dest = dest.with_name(f"{dest.stem}_{int(time.time())}{dest.suffix}")
+                shutil.move(str(card_path), str(dest))
+                logger.info("Imported inbox character %s (%s)", result["id"], dest.name)
+            except Exception as exc:
+                logger.warning("Card inbox import failed for %s: %s", card_path.name, exc)
+        await asyncio.sleep(3)
 
 
 def _require_config() -> None:
@@ -990,6 +1043,7 @@ async def lifespan(app: FastAPI):
         timeout=httpx.Timeout(max(IMAGE_TIMEOUT, TEXT_TIMEOUT), connect=20.0),
         limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
     )
+    app.state.card_inbox_task = asyncio.create_task(_import_inbox_loop())
     logger.info(
         "Bridge v%s started; upstream=%s; image_mode=%s; text_mode=%s; image_key=%s; text_key=%s",
         APP_VERSION,
@@ -1000,6 +1054,11 @@ async def lifespan(app: FastAPI):
         bool(ARLIAI_TEXT_API_KEY),
     )
     yield
+    app.state.card_inbox_task.cancel()
+    try:
+        await app.state.card_inbox_task
+    except asyncio.CancelledError:
+        pass
     await app.state.http.aclose()
 
 
@@ -1012,6 +1071,25 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
+
+CARDS_PAGE_HTML = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Character Cards</title><style>
+:root{color-scheme:dark;font:16px system-ui,Segoe UI,sans-serif;background:#101319;color:#edf0f6}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:28px}.wrap{width:min(720px,100%)}h1{font-size:28px;margin:0 0 8px}.sub{color:#9ba5b5;margin:0 0 24px}.drop{border:2px dashed #46536a;border-radius:18px;background:#171c25;padding:54px 24px;text-align:center;transition:.15s}.drop.over{border-color:#7aa2ff;background:#1b2435}.drop strong{display:block;font-size:19px;margin-bottom:8px}.drop span,.hint{color:#9ba5b5}.button{display:inline-block;border:0;border-radius:10px;background:#527df2;color:white;padding:11px 16px;font:inherit;font-weight:650;cursor:pointer;margin-top:16px}.controls{margin-top:28px;padding:20px;border:1px solid #293140;border-radius:14px;background:#151a22}.controls label{display:block;font-weight:650;margin-bottom:10px}select{width:100%;padding:11px;border:1px solid #394354;border-radius:9px;background:#10151d;color:#edf0f6;font:inherit}.controls .button{margin-top:12px}.status{white-space:pre-wrap;color:#b9c5d8;margin-top:18px;min-height:24px}.hint{font-size:13px;margin-top:18px}input[type=file]{display:none}
+</style></head><body><main class="wrap"><h1>Character Cards</h1><p class="sub">Drop one or more SillyTavern or JanitorAI .card.png files to import them into Open WebUI.</p>
+<section id="drop" class="drop"><strong>Drag character cards here</strong><span>or choose files from your computer</span><br><button id="browse" class="button" type="button">Choose cards</button><input id="files" type="file" accept=".png,image/png" multiple></section>
+<section class="controls"><label for="model">Text model for imported characters</label><select id="model"><option>Loading models…</option></select><button id="switch" class="button" type="button">Switch Active Text Model for All Characters</button><div class="hint">This updates every imported character at once. You do not need to re-import cards.</div></section>
+<div id="status" class="status" role="status"></div><p class="hint">You can also place .card.png files in the repository's cards_inbox folder. The bridge imports them automatically.</p>
+</main><script>
+const drop=document.getElementById('drop'), input=document.getElementById('files'), status=document.getElementById('status'), select=document.getElementById('model');
+document.getElementById('browse').onclick=()=>input.click();input.onchange=()=>upload(input.files);
+for(const event of ['dragenter','dragover'])drop.addEventListener(event,e=>{e.preventDefault();drop.classList.add('over')});for(const event of ['dragleave','drop'])drop.addEventListener(event,e=>{e.preventDefault();drop.classList.remove('over')});drop.addEventListener('drop',e=>upload(e.dataTransfer.files));
+function readFile(file){return new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve({name:file.name,data_base64:String(r.result).split(',',2)[1]});r.onerror=reject;r.readAsDataURL(file)})}
+async function upload(files){const cards=[...files].filter(f=>f.name.toLowerCase().endsWith('.card.png'));if(!cards.length){status.textContent='Choose one or more files ending in .card.png.';return}status.textContent=`Importing ${cards.length} card(s)…`;try{const res=await fetch('/api/cards/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({files:await Promise.all(cards.map(readFile))})});const body=await res.json();status.textContent=(body.results||[]).map(x=>x.error?`✗ ${x.name}: ${x.error}`:`✓ ${x.source}: ${x.action} ${x.name}`).join('\n')}catch(e){status.textContent=`Import failed: ${e}`}}
+async function loadModels(){try{const r=await fetch('/api/cards/text-models');const body=await r.json();const models=(body.data||[]).map(x=>x.id).filter(Boolean);select.replaceChildren(...models.map(id=>{const o=document.createElement('option');o.value=id;o.textContent=id;return o}));if(!models.length)select.innerHTML='<option value="">No text models available</option>'}catch(e){select.innerHTML='<option value="">Could not load text models</option>'}}
+document.getElementById('switch').onclick=async()=>{if(!select.value){status.textContent='Select a text model first.';return}status.textContent='Switching imported characters…';try{const r=await fetch('/api/cards/switch-text-model',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:select.value})});const body=await r.json();if(!r.ok)throw Error(body.detail||'Request failed');status.textContent=`Updated ${body.updated} character(s) to ${body.model}.`}catch(e){status.textContent=`Model switch failed: ${e}`}};
+loadModels();
+</script></body></html>"""
 
 
 # ---------------------------------------------------------------------------
@@ -1097,6 +1175,87 @@ async def image_models(request: Request, refresh: bool = False):
 async def text_models(request: Request, refresh: bool = False):
     _auth(request)
     return await _build_models_response(request, scope="text", refresh=refresh)
+
+
+@app.get("/cards", response_class=HTMLResponse)
+async def cards_page():
+    return HTMLResponse(CARDS_PAGE_HTML)
+
+
+@app.get("/api/cards/text-models")
+async def cards_text_models(request: Request):
+    models = await _get_live_text_models(request)
+    return {"object": "list", "data": [{"id": model} for model in models]}
+
+
+@app.post("/api/cards/import")
+async def import_cards(request: Request):
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Expected JSON with a files array") from exc
+    files = payload.get("files") if isinstance(payload, dict) else None
+    if not isinstance(files, list) or not files:
+        raise HTTPException(status_code=400, detail="files must be a non-empty array")
+    upload_dir = DATA_DIR / "card_uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    results = []
+    for item in files:
+        name = str(item.get("name", "")) if isinstance(item, dict) else ""
+        encoded = item.get("data_base64") if isinstance(item, dict) else None
+        if not name.lower().endswith(".card.png") or not isinstance(encoded, str):
+            results.append({"name": name, "error": "Expected a .card.png file with data_base64"})
+            continue
+        try:
+            raw = encoded.split(",", 1)[-1]
+            content = base64.b64decode(raw, validate=True)
+            if len(content) > MAX_UPLOAD_BYTES:
+                raise ValueError(f"File exceeds {MAX_UPLOAD_BYTES} bytes")
+            temp_path = upload_dir / f"{uuid.uuid4().hex}.card.png"
+            temp_path.write_bytes(content)
+            try:
+                result = await asyncio.to_thread(_import_card_file, temp_path)
+                result["source"] = name
+                results.append(result)
+            finally:
+                temp_path.unlink(missing_ok=True)
+        except Exception as exc:
+            results.append({"name": name, "error": str(exc)})
+    return JSONResponse({"results": results}, status_code=200 if all("error" not in r for r in results) else 207)
+
+
+@app.post("/api/cards/switch-text-model")
+async def switch_card_text_model(request: Request):
+    try:
+        payload = await request.json()
+        model_id = str(payload.get("model", "")).strip()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Expected JSON containing model") from exc
+    if not model_id:
+        raise HTTPException(status_code=400, detail="model is required")
+    if not OPENWEBUI_DB_PATH.exists():
+        raise HTTPException(status_code=404, detail=f"Open WebUI DB not found: {OPENWEBUI_DB_PATH}")
+    conn = sqlite3.connect(str(OPENWEBUI_DB_PATH), timeout=10)
+    try:
+        cur = conn.cursor()
+        rows = cur.execute("SELECT id, meta FROM model").fetchall()
+        character_ids = []
+        for row_id, meta_raw in rows:
+            try:
+                meta = json.loads(meta_raw or "{}")
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if CARD_TOOL_IDS[0] in (meta.get("toolIds") or []):
+                character_ids.append(row_id)
+        if character_ids:
+            cur.executemany(
+                "UPDATE model SET base_model_id=?, updated_at=? WHERE id=?",
+                [(model_id, int(time.time()), row_id) for row_id in character_ids],
+            )
+        conn.commit()
+        return {"model": model_id, "updated": len(character_ids)}
+    finally:
+        conn.close()
 
 
 @app.post("/v1/models/refresh")
